@@ -643,10 +643,10 @@ Marginal_Effect_2=function(Model_Fit,
            stop("as.character(is.null(Summ$df.residual)) is something else"))
   }
   
-  Temp_Var_1=marginaleffects(Model_Fit,
-                             type=type_temp,
-                             newdata=do.call(datagrid, List_Var_2),
-                             df=df_temp)
+  Temp_Var_1=slopes(Model_Fit,
+                    type=type_temp,
+                    newdata=do.call(datagrid, List_Var_2),
+                    df=df_temp)
   
   setnames(Temp_Var_1,
            c("term", "estimate", "std.error"),
@@ -658,7 +658,8 @@ Marginal_Effect_2=function(Model_Fit,
   
   Temp_Var_1=Temp_Var_1[, !colnames(Temp_Var_1)%in%c("rowid", "type")]
   
-  Marginal_Summ_Var_1=Temp_Var_1[grepl(Var_1, Temp_Var_1$factor), ]
+  # Marginal_Summ_Var_1=Temp_Var_1[grepl(Var_1, Temp_Var_1$factor), ]
+  Marginal_Summ_Var_1=Temp_Var_1[Temp_Var_1$factor%in%Var_1, ]
   
   #**********************************************
   # marginal effect of Var_2 conditional on Var_1
@@ -693,10 +694,10 @@ Marginal_Effect_2=function(Model_Fit,
            stop("as.character(is.null(Summ$df.residual)) is something else"))
   }
   
-  Temp_Var_2=marginaleffects(Model_Fit,
-                             type=type_temp,
-                             newdata=do.call(datagrid, List_Var_1),
-                             df=df_temp)
+  Temp_Var_2=slopes(Model_Fit,
+                    type=type_temp,
+                    newdata=do.call(datagrid, List_Var_1),
+                    df=df_temp)
   setnames(Temp_Var_2,
            c("term", "estimate", "std.error"),
            c("factor", "AME", "SE"))
@@ -707,7 +708,8 @@ Marginal_Effect_2=function(Model_Fit,
   
   Temp_Var_2=Temp_Var_2[, !colnames(Temp_Var_2)%in%c("rowid", "type")]
   
-  Marginal_Summ_Var_2=Temp_Var_2[grepl(Var_2, Temp_Var_2$factor), ]
+  # Marginal_Summ_Var_2=Temp_Var_2[grepl(Var_2, Temp_Var_2$factor, fixed=TRUE), ]
+  Marginal_Summ_Var_2=Temp_Var_2[Temp_Var_2$factor%in%Var_2, ]
   
   #**************************************
   # combine the marginal effect summaries
@@ -2424,6 +2426,176 @@ Segmented_Regression_Model=function(Data,
 #   Trend_Plot
 # }
 
+
+
+#********
+# ITS_GEE
+#********
+# Example
+#********
+# # (important!) Time unit is months.
+# lapply(c("geepack"), checkpackages)
+# data("respiratory")
+# Data_original=respiratory
+# # generate missing data
+# Data_original$outcome[1:5]=NA
+# Data_original$treat[c(3, 7, 35, 74)]=NA
+# Data_original$id[c(6, 25, 45, 98)]=NA
+# Data_original$sex=as.character(Data_original$sex)
+# Data_original$sex[c(2, 15, 35, 58, 93)]="N"
+# Data_original$sex=factor(Data_original$sex)
+# Pred_Vars=c("center", "id", "treat", "sex", "age", "baseline", "visit")
+# vector.OF.classes.num.fact=ifelse(unlist(lapply(Data_original[, Pred_Vars], class))=="integer", "num", "fact")
+# levels.of.fact=rep("NA", length(vector.OF.classes.num.fact))
+# levels.of.fact[which(Pred_Vars=="treat")]="P"
+# levels.of.fact[which(Pred_Vars=="sex")]="F"
+# Res_Var="outcome"
+# Group_Var="id"
+# #
+# Data_original=Format_Columns(Data_original,
+#                              Res_Var="outcome",
+#                              Pred_Vars,
+#                              vector.OF.classes.num.fact,
+#                              levels.of.fact)
+# Data_original=data.table(Data_original)
+# Data_original[visit==1, INT_DATE:=as.Date("2024-01-01")]
+# Data_original[visit==2, INT_DATE:=as.Date("2024-02-01")]
+# Data_original[visit==3, INT_DATE:=as.Date("2024-03-01")]
+# Data_original[visit==4, INT_DATE:=as.Date("2024-04-01")]
+# set.seed(1)
+# Data_original[sample(1:nrow(Data_original), 100), outcome:=1]
+# Data_original[sample(1:nrow(Data_original), 100), outcome:=0]
+# Data_original[sample(1:nrow(Data_original), 100), center:=1]
+# Data_original[sample(1:nrow(Data_original), 100), center:=0]
+# # Data_original[, Interruption:=0]
+# # Data_original[Int_Date>="2024-08-13", Interruption:=1]
+# # run GEE_Multivariable
+# ITS_GEE(Data=Data_original,
+#         Pred_Vars=c("center", "sex", "age"),
+#         Res_Var=Res_Var,
+#         Group_Var=Group_Var,
+#         which.family="binomial (link='logit')",
+#         Time_Var="INT_DATE",
+#         Int_Date="2024-03-01")
+ITS_GEE=function(Data,
+                 Pred_Vars,
+                 Res_Var,
+                 Group_Var,
+                 which.family,
+                 Time_Var,
+                 Int_Date){
+  
+  # check out packages
+  lapply(c("geepack", "data.table"), checkpackages)
+  
+  Int_Date=as.Date(Int_Date)
+  
+  # Time
+  Sorted_Time_Var=sort(unique(Data[[Time_Var]]))
+  Data[, Time:=sapply(Data[[Time_Var]],
+                      function(x){
+                        which(x==Sorted_Time_Var)
+                      })]
+  
+  # Level
+  Data[, Level:=0]
+  Data[eval(parse(text=Time_Var))>=Int_Date, Level:=1]
+  
+  # Trend
+  Sorted_Date=seq(head(sort(unique(Data[[Time_Var]])), 1),
+                  tail(sort(unique(Data[[Time_Var]])), 1),
+                  by="1 month")
+  Sorted_Date=Sorted_Date[Sorted_Date>=Int_Date]
+  Data[, Trend:=sapply(Data[[Time_Var]],
+                       function(x){
+                         if(x%in%Sorted_Date){
+                           which(x==Sorted_Date)
+                         }else{
+                           0
+                         }
+                       })]
+  
+  # # Time_Level
+  # Data[, Time_Level:=Time*Level]
+  
+  # Time_Rev
+  Sorted_Time_Var_Rev=sort(unique(Data[[Time_Var]]), decreasing=TRUE)
+  Data[, Time_Rev:=sapply(Data[[Time_Var]],
+                          function(x){
+                            which(x==Sorted_Time_Var_Rev)
+                          })]
+  
+  # Level_Rev
+  Data[, Level_Rev:=1]
+  Data[eval(parse(text=Time_Var))>=Int_Date, Level_Rev:=0]
+  
+  # Trend_Rev
+  Sorted_Date_Rev=seq(head(sort(unique(Data[[Time_Var]])), 1),
+                      tail(sort(unique(Data[[Time_Var]])), 1),
+                      by="1 month")
+  # Sorted_Date_Rev=sort(Sorted_Date_Rev, decreasing=TRUE)
+  Sorted_Date_Rev=Sorted_Date_Rev[Sorted_Date_Rev<Int_Date]
+  Coef=length(Sorted_Date_Rev)
+  Data[, Trend_Rev:=sapply(Data[[Time_Var]],
+                           function(x){
+                             if(x%in%Sorted_Date_Rev){
+                               which(x==Sorted_Date_Rev)-Coef
+                             }else{
+                               0
+                             }
+                           })]
+  
+  
+  # data overview
+  unique(Data[, .SD, .SDcols=c(Time_Var, "Time", "Level", "Trend", "Level_Rev", "Trend_Rev")])[order(eval(parse(text=Time_Var)))]
+  
+  ITS_GEE_Pre_Interruption=GEE_Multivariable(Data=Data,
+                                             Pred_Vars=c(
+                                               "Time",
+                                               "Level",
+                                               "Trend",
+                                               Pred_Vars
+                                             ),
+                                             Res_Var=Res_Var,
+                                             Group_Var=Group_Var,
+                                             which.family=which.family)
+  
+  ITS_GEE_Post_Interruption=GEE_Multivariable(Data=Data,
+                                              Pred_Vars=c(
+                                                "Time",
+                                                "Level_Rev",
+                                                "Trend_Rev",
+                                                Pred_Vars
+                                              ),
+                                              Res_Var=Res_Var,
+                                              Group_Var=Group_Var,
+                                              which.family=which.family)
+  
+  Output=c()
+  Output$ITS_GEE_Pre_Interruption=ITS_GEE_Pre_Interruption
+  Output$ITS_GEE_Post_Interruption=ITS_GEE_Post_Interruption
+  
+  
+  if(grepl("gaussian", which.family)){
+    Converted_Est="Estimate.and.CI"
+  }else if(grepl("binomial", which.family)){
+    Converted_Est="OR.and.CI"
+  }else if(grepl("poisson", which.family)){
+    Converted_Est="IRR.and.CI"
+  }
+  Summ_Table=rbind(as.data.frame(ITS_GEE_Pre_Interruption$Summ_Table)[1, c("rn", "Estimate", "Std.Error", "P.value", Converted_Est, "N_data_used")],
+                   as.data.frame(ITS_GEE_Post_Interruption$Summ_Table)[1, c("rn", "Estimate", "Std.Error", "P.value", Converted_Est, "N_data_used")],
+                   as.data.frame(ITS_GEE_Pre_Interruption$Summ_Table)[3, c("rn", "Estimate", "Std.Error", "P.value", Converted_Est, "N_data_used")],
+                   as.data.frame(ITS_GEE_Pre_Interruption$Summ_Table)[2, c("rn", "Estimate", "Std.Error", "P.value", Converted_Est, "N_data_used")])
+  Summ_Table[["rn"]]=c("Pre-intervention trend", "Post-intervention trend", "Compare trends", "Immediate effect")
+  
+  Output$Summ_Table=as.data.table(Summ_Table)
+  
+  return(Output)
+}
+
+
+
 #************************
 #
 # [ --- COX PH --- ] ----
@@ -2538,6 +2710,7 @@ COX_Multivariable=function(Data,
   Non_Missing_Outcome_Obs=which(!is.na(Data[, Res_Var]))
   Data=Data[Non_Missing_Outcome_Obs, ]
   Data=Data[Data[, Stop_Time]!=0, ]
+  Data=Data[Data[, Stop_Time]>0, ]
   if(!is.null(Start_Time)){
     Data=Data[Data[, Start_Time]<Data[, Stop_Time],]
   }
@@ -4231,9 +4404,11 @@ GLM_Multivariable=function(Data,
                            Res_Var,
                            which.family,
                            Offset_Var=NULL,
-                           Use_Stepwise_AIC=FALSE){
+                           Use_Stepwise_AIC=FALSE,
+                           Compute.Power=FALSE,
+                           nsim=1000){
   # check out packages
-  lapply(c("MASS", "data.table", "car"), checkpackages)
+  lapply(c("MASS", "data.table", "car", "pwr", "simr"), checkpackages)
   
   # as data frame
   Data=as.data.frame(Data)
@@ -4241,6 +4416,9 @@ GLM_Multivariable=function(Data,
   Data=Data[Non_Missing_Outcome_Obs, ]
   Origin_N_Rows=nrow(Data)
   if(Use_Stepwise_AIC==TRUE){
+    Data<<-na.exclude(Data[, c(unique(unlist(strsplit(Pred_Vars, ":"))), Res_Var)]) # activate if Stepwise_AIC() is used
+  }
+  if(Compute.Power==TRUE){
     Data<<-na.exclude(Data[, c(unique(unlist(strsplit(Pred_Vars, ":"))), Res_Var)]) # activate if Stepwise_AIC() is used
   }
   
@@ -4265,6 +4443,9 @@ GLM_Multivariable=function(Data,
                   offset=eval(parse(text=(paste0("log(" , Offset_Var, ")")))))
   }
   
+  # modify the formula of the call in the model object
+  model_fit$call$formula=fullmod
+  
   # number of observations from a model fit
   Used_N_Rows=nobs(model_fit)
   N_data_used=paste0(Used_N_Rows, "/", Origin_N_Rows, " (", round(Used_N_Rows/Origin_N_Rows*100, 2), "%)") 
@@ -4281,6 +4462,34 @@ GLM_Multivariable=function(Data,
     CI_Type="t"
   }else{
     CI_Type="nothing"
+  }
+  
+  # power
+  # https://besjournals.onlinelibrary.wiley.com/doi/10.1111/2041-210X.12504
+  if(Compute.Power==TRUE){
+    Coef=as.data.frame(summary(model_fit)$coefficients)[-1, ]
+    Var.Power_Temp=list()
+    Estimates=row.names(Coef)
+    for(i in 1:length(Pred_Vars)){
+      if(Compute.Power==T){
+        lapply(c("simr"), checkpackages)
+        Var.Power_Temp[[i]]=powerSim(model_fit, fixed(Pred_Vars[i], "lr"), nsim=nsim, progress=F)
+      }
+    }
+    
+    Var.Power=list()
+    for(i in 1:length(Pred_Vars)){
+      lapply(
+        which(Estimates%in%unlist(lapply(Pred_Vars[i],
+                                         function(x){
+                                           paste0(x, levels(Data[, x])[-1])
+                                         }))),
+        function(x){
+          Var.Power[[x]]<<-Var.Power_Temp[[i]]
+        }
+      )
+    }
+    rm(Var.Power_Temp)
   }
   
   # Output
@@ -4392,6 +4601,38 @@ GLM_Multivariable=function(Data,
   Output$Summ_Table$`P.value(LRT)`=rep(LRT_pvalues[-1], LRT_results$Df[-1])
   Output$Summ_Table$`P.value(LRT)`[duplicated(rep(rownames(LRT_results)[-1], LRT_results$Df[-1]))]=""
   
+  # power
+  if(Compute.Power==T){
+    Output$Summ_Table$Power=sapply(Var.Power, function(x) paste0(
+      paste0(round(summary(x)["mean"]*100, 2), "%"),
+      " (",
+      round(summary(x)["lower"]*100, 2),
+      ", ",
+      round(summary(x)["upper"]*100, 2),
+      ")"
+    ))
+    
+    # calculate the overall power of the model given the significance level of 0.05
+    # ** reference **
+    # -	https://ladal.edu.au/pwr.html#Power_Analysis_for_GLMs
+    
+    # McFadden's R-squared value
+    # -	https://stackoverflow.com/questions/68162280/glm-no-r-squared-output-when-running-simple-linear-regression-with-categorical
+    # -	https://www.statology.org/glm-r-squared/
+    Rsquared=with((model_fit), 1-deviance/null.deviance)
+    
+    # effect size
+    # - https://cran.r-project.org/web/packages/pwr/vignettes/pwr-vignette.html
+    Effect_Size=Rsquared/(1-Rsquared)
+    
+    model_power=pwr.f2.test(u=nrow(Output$Summ_Table),
+                            v=model_fit$df.residual,
+                            f2=Effect_Size,
+                            sig.level=0.05)
+    
+    Output$model_power=model_power
+  }
+
   return(Output)
 }
 
@@ -4998,7 +5239,7 @@ GEE_Multivariable=function(Data,
                            Group_Var,
                            which.family){ # names of people should be numeric
   # check out packages
-  lapply(c("geepack", "MESS", "doBy", "HH", "data.table"), checkpackages)
+  lapply(c("geepack", "stringi", "MESS", "doBy", "HH", "data.table"), checkpackages)
   
   # as data frame
   Data=as.data.frame(Data)
@@ -5048,7 +5289,11 @@ GEE_Multivariable=function(Data,
                                  ", corstr='exchangeable')",
                                  collapse=""))
   
+  # model_fit
   Output$model_fit=model_fit
+  
+  # QIC
+  Output$QIC=QIC(model_fit)
   
   # vif
   if(length(Pred_Vars)>=2){Output_vif=car::vif(model_fit)}else{Output_vif=""}
@@ -5429,7 +5674,7 @@ GEE_Confounder_Model=function(Data,
 #                           Res_Var="outcome",
 #                           Group_Var="id",
 #                           which.family<-"binomial")
-# QIC_Selection_Steps=GEE_Backward_by_geepack::QIC(Full_Model=GEE.fit$model_fit,
+# QIC_Selection_Steps=GEE_Backward_by_QIC(Full_Model=GEE.fit$model_fit,
 #                                         Pred_Vars=Pred_Vars)
 GEE_Backward_by_QIC=function(Full_Model,
                              Pred_Vars){ # minimum percentage of change-in-estimate to terminate the algorithm
@@ -6217,16 +6462,34 @@ GLMM_Multivariable=function(Data,
   CI.ind=c()
   
   # power
-  Var.Power=list()
+  Var.Power_Temp=list()
   Estimates=row.names(Coef)
-  for(i in 1:length(Estimates)){
-    Coef.ind=c(Coef.ind, which(grepl(Estimates[i], row.names(Coef))))
-    CI.raw.ind=c(CI.raw.ind, which(grepl(Estimates[i], row.names(CI.raw))))
-    CI.ind=c(CI.ind, which(grepl(Estimates[i], row.names(CI))))
+  for(i in 1:length(Pred_Vars)){
+    Coef.ind=c(Coef.ind, which(grepl(Pred_Vars[i], row.names(Coef))))
+    CI.raw.ind=c(CI.raw.ind, which(grepl(Pred_Vars[i], row.names(CI.raw))))
+    CI.ind=c(CI.ind, which(grepl(Pred_Vars[i], row.names(CI))))
     if(Compute.Power==T){
       lapply(c("simr"), checkpackages)
-      Var.Power[[i]]=powerSim(model_fit, fixed(Estimates[i], "lr"), nsim=nsim, progress=F)}
+      Var.Power_Temp[[i]]=powerSim(model_fit, fixed(Pred_Vars[i], "lr"), nsim=nsim, progress=F)
+    }
   }
+  
+  if(Compute.Power==T){
+    Var.Power=list()
+    for(i in 1:length(Pred_Vars)){
+      lapply(
+        which(Estimates%in%unlist(lapply(Pred_Vars[i],
+                                         function(x){
+                                           paste0(x, levels(Data_to_use[, x])[-1])
+                                         }))),
+        function(x){
+          Var.Power[[x]]<<-Var.Power_Temp[[i]]
+        }
+      )
+    }
+    rm(Var.Power_Temp)
+  }
+  
   
   Coef.ind=sort(unique(Coef.ind))
   CI.raw.ind=sort(unique(CI.raw.ind))
@@ -6297,7 +6560,7 @@ GLMM_Multivariable=function(Data,
   
   # power
   if(Compute.Power==T){
-    Output$Summ_Table$power=sapply(Var.Power, function(x) paste0(
+    Output$Summ_Table$Power=sapply(Var.Power, function(x) paste0(
       paste0(round(summary(x)["mean"]*100, 2), "%"),
       " (",
       round(summary(x)["lower"]*100, 2),
@@ -8112,6 +8375,8 @@ CLMM_Ordinal_Bivariate=function(Data,
   # main algorithm
   Output=c()
   
+  # set seed
+  set.seed(1)
   for(i in 1:length(Pred_Vars)){
     #i=5
     i<<-i
@@ -8333,6 +8598,8 @@ CLMM_Ordinal_Multivariable=function(Data,
   Loc_Vars<<-Pred_Vars[Type_Odds=="Prop"]
   Nom_Vars<<-Pred_Vars[Type_Odds=="Non_Prop"]
   
+  # set seed
+  set.seed(1)
   if(length(Loc_Vars)==0){ # if all are not proportional odds
     model_fit=clmm2(as.formula(paste(Res_Var, "~1")),
                     nominal=as.formula(paste("~", paste(Nom_Vars, collapse="+"))),
@@ -8383,7 +8650,13 @@ CLMM_Ordinal_Multivariable=function(Data,
   Output$Prop_Odds=c()
   Output$Non_Prop_Odds=c()
   for(i in 1:length(Pred_Vars)){
-    Target_Ind=grep(Pred_Vars[i], names(Coef))
+    # Target_Ind
+    if(is.numeric(Data[, Pred_Vars[i]])){
+      Target_Ind=which(names(Coef)%in%Pred_Vars[i]) # nothing changes to Target_Ind
+    }else if(is.factor(Data[, Pred_Vars[i]])){ # if Pred_Vars[i] is not a binary factor, Target_Ind should be singular
+      Cat_Levels=levels(Data[, Pred_Vars[i]])
+      Target_Ind=which(names(Coef)%in%paste0(Pred_Vars[i], Cat_Levels[-1]))
+    }
     
     if(Type_Odds[i]=="Prop"){
       # confidence interval (exponentiated)
@@ -9490,9 +9763,10 @@ Contingency_Table_Generator=function(Data,
     table(useNA="no")
   
   # Sum of values column-wise INCLUDING missing data in Row_Var
-  Sum_Col_Wise=Data %>% 
-    dplyr::select(Col_Var) %>% 
-    table(useNA="no") %>% c
+  # Sum_Col_Wise=Data %>% 
+  #   dplyr::select(Col_Var) %>% 
+  #   table(useNA="no") %>% c
+  Sum_Col_Wise=apply(as.matrix(Contingency_Table), 2, sum)
   
   # Sum of values row-wise EXCLUDING missing data in Col_Var
   Sum_Row_Wise=apply(Contingency_Table, 1, sum)
@@ -9550,6 +9824,9 @@ Contingency_Table_Generator=function(Data,
     Out[Value==Ref_of_Row_Var, c("P-value (Fisher)")]=ifelse(fisher.test(Contingency_Table[!rownames(Contingency_Table)=="NA", ], simulate.p.value=Sim.p.value)$p.value<0.001,
                                                              "<0.001",
                                                              paste0(round(fisher.test(Contingency_Table[!rownames(Contingency_Table)=="NA", ], simulate.p.value=Sim.p.value)$p.value, 3)))
+    Out[Value==Ref_of_Row_Var, c("Fisher's test")]=ifelse(sum(chisq.test(Contingency_Table[!rownames(Contingency_Table)=="NA", ], correct=FALSE)$expected<5)>0,
+                                                          "Yes",
+                                                          "No") # "Yes" if at least one cell's expected frequency is less than 5
     Out[Value==Ref_of_Row_Var, c("P-value (Chi-square)")]=ifelse(chisq.test(Contingency_Table[!rownames(Contingency_Table)=="NA", ], correct=FALSE)$p.value<0.001,
                                                                  "<0.001",
                                                                  paste0(round(chisq.test(Contingency_Table[!rownames(Contingency_Table)=="NA", ], correct=FALSE)$p.value, 3)))  # return
@@ -9603,7 +9880,6 @@ Contingency_Table_Generator=function(Data,
 Contingency_Table_Generator_Conti_X=function(Data,
                                              Row_Var,
                                              Col_Var,
-                                             Ref_of_Row_Var,
                                              Missing="Not_Include",
                                              T_Test_Var_Equal=FALSE){
   # library
