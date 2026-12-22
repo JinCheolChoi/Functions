@@ -1987,7 +1987,7 @@ Segmented_Regression_Model=function(Data,
     # If there exists significant evidence of existence of seasonality from the Webel-Ollech test,
     # the seasonally adjusted model is fitted with Fourier terms (pairs of sine and cosine functions) with 12 months as the underlying period reflecting the full seasonal cycle
     # (reference : Interrupted time series regression for the evaluation of public health interventions - A tutorial)
-    model_formula<<-  as.formula(
+    model_formula<<-as.formula(
       paste0(
         Res_Var,
         " ~ Time + ",
@@ -4335,6 +4335,7 @@ GLM_Bivariate=function(Data,
                        Pred_Vars,
                        Res_Var,
                        which.family,
+                       Offset_Var=NULL,
                        Significance_Level=0.1){ # Significance_Level : a threshold of p-value for univariable selection
   # main algorithm
   Output=c()
@@ -4345,6 +4346,7 @@ GLM_Bivariate=function(Data,
     Temp=GLM_Multivariable(Data=Data,
                            Pred_Vars=unlist(Pred_Vars[i]),
                            Res_Var=Res_Var,
+                           Offset_Var=Offset_Var,
                            which.family=which.family)
     Output=rbind(Output,
                  cbind(Temp$Summ_Table[, c(1, 2, 3, 5)],
